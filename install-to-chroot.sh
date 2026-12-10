@@ -191,6 +191,13 @@ fi
 LIBS=`for lib in $LIBS; do echo $lib; done | sort | uniq`
 echo "Copying libraries:" $LIBS
 for lib in $LIBS; do
+        # Ubuntu 26.04+: ldd reports /usr/lib/x86_64-linux-gnu/...; the chroot
+        # keeps every library in /lib/x86_64-linux-gnu (searched first, and the
+        # only directory update-chroot-libs.sh maintains). The host's /lib is a
+        # symlink to usr/lib, so the rewritten path still works as the source.
+        case "$lib" in
+        /usr/lib/x86_64-linux-gnu/*) lib="/lib/x86_64-linux-gnu/${lib##*/}" ;;
+        esac
         mkdir -p "$HDF_CHROOT`dirname $lib`"
         if [ -f "$HDF_CHROOT$lib" ]
 	then
