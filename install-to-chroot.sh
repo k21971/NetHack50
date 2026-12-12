@@ -43,7 +43,7 @@ findlibs()
 #
 # 🔴 NEVER `cp` over a file in a live chroot. `cp` opens the destination
 # O_TRUNC, so an existing file is briefly zero-length WHILE games hold it open:
-#   - every running nethack holds nh500.0-hdf/nhdat open for the whole session
+#   - every running nethack holds nh501.0-hdf/nhdat open for the whole session
 #     and reads level/lua data from it, so a truncating overwrite hands a live
 #     game a short read mid-play;
 #   - for anything mmap'd, a demand fault past the shortened EOF is SIGBUS, and
