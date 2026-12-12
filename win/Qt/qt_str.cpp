@@ -1,9 +1,11 @@
+// $NHDT-Header: NetHack 5.0 qt_str.cpp 2026/11/06_21:44:16 NetHack-5.0:1.4 $
 // Copyright (c) Warwick Allison, 1999.
 // Qt4 conversion copyright (c) Ray Chason, 2012-2014.
 // NetHack may be freely redistributed.  See license for details.
 
 // qt_str.cpp -- some string functions
 
+#include "qt_pre.h"
 #include <QtCore/QString>
 #include <QtCore/QStringList>
 #include <cstdarg>

@@ -1,4 +1,4 @@
-/* NetHack 5.0	sp_lev.c	$NHDT-Date: 1778778225 2026/05/14 17:03:45 $  $NHDT-Branch: NetHack-5.0 $:$NHDT-Revision: 1.387 $ */
+/* $NHDT-Header: NetHack 5.0 sp_lev.c 2026/10/18_12:54:26 NetHack-5.0:1.391 $ */
 /*      Copyright (c) 1989 by Jean-Christophe Collet */
 /* NetHack may be freely redistributed.  See license for details. */
 
@@ -63,6 +63,7 @@ staticfn void light_region(region *);
 staticfn void maze1xy(coord *, int);
 staticfn void fill_empty_maze(void);
 staticfn void splev_initlev(lev_init *);
+staticfn void way_out_draw(coord *, int, coordxy *, coordxy *);
 staticfn boolean generate_way_out_method(coordxy nx, coordxy ny,
                                        struct selectionvar *ov);
 staticfn void l_push_wid_hei_table(lua_State *, int, int);
@@ -2342,12 +2343,14 @@ create_object(object *o, struct mkroom *croom)
     }
     /* container */
     if (o->containment & SP_OBJ_CONTAINER) {
+        /* gw.whitelist_shk |= 1; */
         delete_contents(otmp);
         if (container_idx < MAX_CONTAINMENT) {
             container_obj[container_idx] = otmp;
             container_idx++;
         } else
             impossible("create_object: too deeply nested containers.");
+        /* gw.whitelist_shk &= ~1; */
     }
 
     /* Medusa level special case: statues are petrified monsters, so they
@@ -5152,6 +5155,21 @@ lspo_replace_terrain(lua_State *L)
     return 0;
 }
 
+/* Pick a random entry among cc[0..left-1], swap it to cc[left-1] and
+   return it.  Calling this with left = n, n-1, ..., 1 returns every
+   entry exactly once, in random order (like dealing from a deck). */
+staticfn void
+way_out_draw(coord *cc, int left, coordxy *x, coordxy *y)
+{
+    int i = rn2(left);
+    coord tmp = cc[i];
+
+    cc[i] = cc[left - 1];
+    cc[left - 1] = tmp;
+    *x = tmp.x;
+    *y = tmp.y;
+}
+
 staticfn boolean
 generate_way_out_method(
     coordxy nx, coordxy ny,
@@ -5161,15 +5179,34 @@ generate_way_out_method(
         PICK_AXE, DWARVISH_MATTOCK, WAN_DIGGING,
         WAN_TELEPORTATION, SCR_TELEPORTATION, RIN_TELEPORTATION
     };
-    struct selectionvar *ov2 = selection_new(), *ov3;
+    struct selectionvar *ov2 = selection_new();
+    coord *cc;
+    NhRect rect = cg.zeroNhRect;
     coordxy x, y;
+    int i, n, left;
     boolean res = TRUE;
 
     selection_floodfill(ov2, nx, ny, TRUE);
-    ov3 = selection_clone(ov2);
+
+    /* List the area's points once, then try them in random order with
+       way_out_draw().  The old loop called selection_rndcoord(..., TRUE)
+       for every point; each such call rescans the selection (and its
+       bounds, since removing a point invalidates them), so trying an
+       area of N points cost N full-map scans. */
+    cc = (coord *) alloc(COLNO * ROWNO * sizeof (coord));
+    n = 0;
+    selection_getbounds(ov2, &rect);
+    for (x = rect.lx; x <= rect.hx; x++)
+        for (y = rect.ly; y <= rect.hy; y++)
+            if (selection_getpoint(x, y, ov2)) {
+                cc[n].x = x;
+                cc[n].y = y;
+                n++;
+            }
 
     /* try to make a secret door */
-    while (selection_rndcoord(ov3, &x, &y, TRUE)) {
+    for (left = n; left > 0; left--) {
+        way_out_draw(cc, left, &x, &y);
         if (isok(x + 1, y) && !selection_getpoint(x + 1, y, ov)
             && IS_WALL(levl[x + 1][y].typ)
             && isok(x + 2, y) &&  selection_getpoint(x + 2, y, ov)
@@ -5202,24 +5239,24 @@ generate_way_out_method(
 
     /* try to make a hole or a trapdoor */
     if (Can_fall_thru(&u.uz)) {
-        selection_free(ov3, TRUE);
-        ov3 = selection_clone(ov2);
-        while (selection_rndcoord(ov3, &x, &y, TRUE)) {
+        for (left = n; left > 0; left--) {
+            way_out_draw(cc, left, &x, &y);
             if (maketrap(x, y, rn2(2) ? HOLE : TRAPDOOR))
                 goto gotitdone;
         }
     }
 
     /* generate one of the escape items */
-    if (selection_rndcoord(ov2, &x, &y, FALSE)) {
-        mksobj_at(ROLL_FROM(escapeitems), x, y, TRUE, FALSE);
+    if (n > 0) {
+        i = rn2(n);
+        mksobj_at(ROLL_FROM(escapeitems), cc[i].x, cc[i].y, TRUE, FALSE);
         goto gotitdone;
     }
 
     res = FALSE;
  gotitdone:
+    free((genericptr_t) cc);
     selection_free(ov2, TRUE);
-    selection_free(ov3, TRUE);
     return res;
 }
 

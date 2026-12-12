@@ -1,4 +1,4 @@
-/* NetHack 5.0	wintty.c	$NHDT-Date: 1781973100 2026/06/20 16:31:40 $  $NHDT-Branch: NetHack-5.0 $:$NHDT-Revision: 1.438 $ */
+/* $NHDT-Header: NetHack 5.0 wintty.c 2026/11/02_21:05:17 NetHack-5.0:1.444 $ */
 /* Copyright (c) David Cohrs, 1991                                */
 /* NetHack may be freely redistributed.  See license for details. */
 
@@ -202,6 +202,24 @@ boolean GFlag = FALSE;
 boolean HE_resets_AS; /* see termcap.c */
 #endif
 
+#ifdef TTY_PERM_INVENT
+enum tty_perminv_placements {
+    placement_below, placement_rightside
+};
+
+struct tty_perminv_alternatives {
+    coord cc;
+    coordxy offy, offx;
+    enum tty_perminv_placements placement;
+};
+    /* 1 + 2 get added to col in calculations ; col, row */
+struct tty_perminv_alternatives alternatives[] = {
+    { { 0, 28 }, 1 + ROWNO + 2, 0, placement_below },
+    { { 48, 0 }, 1, COLNO + 1, placement_rightside }
+};
+int tty_perminv_placement = -1;
+#endif
+
 static void bail(const char *); /* __attribute__((noreturn)) */
 static void newclipping(coordxy, coordxy);
 static void new_status_window(void);
@@ -275,21 +293,10 @@ static void ttyinv_end_menu(int, struct WinDesc *);
 static void ttyinv_render(winid window, struct WinDesc *cw);
 static void tty_invent_box_glyph_init(struct WinDesc *cw);
 static boolean assesstty(enum inv_modes, short *, short *,
-                         long *, long *, long *, long *, long *);
+                         long *, long *, long *, long *, long *, long *);
 static void ttyinv_populate_slot(struct WinDesc *, int, int,
                                  const char *, uint32, int);
 #endif /* TTY_PERM_INVENT */
-
-/*
- * A string containing all the default commands -- to add to a list
- * of acceptable inputs.
- */
-static const char default_menu_cmds[] = {
-    MENU_FIRST_PAGE,    MENU_LAST_PAGE,   MENU_NEXT_PAGE,
-    MENU_PREVIOUS_PAGE, MENU_SELECT_ALL,  MENU_UNSELECT_ALL,
-    MENU_INVERT_ALL,    MENU_SELECT_PAGE, MENU_UNSELECT_PAGE,
-    MENU_INVERT_PAGE,   MENU_SEARCH,      0 /* null terminator */
-};
 
 #ifdef TTY_TILES_ESCCODES
 static int vt_tile_current_window = -2;
@@ -370,19 +377,14 @@ winch_handler(int sig_unused UNUSED)
     }
 #endif
 
+    /* Only set the flag; tty_nhgetch() calls resize_tty() from normal
+       context.  resize_tty() is not async-signal-safe -- it frees and
+       allocates (new_status_window() destroys and recreates the status
+       window) and it writes via stdio -- so calling it from here can
+       re-enter the allocator and corrupt the heap.  The cost of deferring
+       is that a resize is applied on the next keystroke rather than
+       immediately, and that repeated resizes coalesce into one. */
     program_state.resize_pending++; /* resize_tty() will reset it */
-    /* if nethack is waiting for input, which is the most likely scenario,
-       we will go ahead and respond to the resize immediately; otherwise,
-       tty_nhgetch() will do so the next time it's called */
-    if (program_state.getting_char) {
-        resize_tty();
-#if 0   /* [this doesn't work as intended and seems to be unnecessary] */
-        if (resize_mesg) {
-            /* resize_tty() put "Press a key to continue: " on top line */
-            (void) tty_nhgetch(); /* recursion... */
-        }
-#endif
-    }
     return;
 }
 
@@ -543,6 +545,7 @@ tty_init_nhwindows(int *argcp UNUSED, char **argv UNUSED)
     ttyDisplay->inmore = ttyDisplay->inread = ttyDisplay->intr = 0;
     ttyDisplay->dismiss_more = 0;
     ttyDisplay->color = NO_COLOR;
+    ttyDisplay->framecolor = NO_COLOR;
     ttyDisplay->attrs = 0;
     ttyDisplay->topl_utf8 = 0;
     ttyDisplay->mixed = 0;
@@ -981,7 +984,7 @@ erase_menu_or_text(
             flush_screen(1);
         }
     } else {
-        docorner((int) cw->offx, cw->maxrow + 1, 0);
+        docorner((int) cw->offx, cw->maxrow + 1, 0, cw);
     }
 }
 
@@ -1052,7 +1055,8 @@ tty_clear_nhwindow(winid window)
                 home();
                 cl_end();
                 if (cw->cury)
-                    docorner(1, cw->cury + 1, 0);
+                    docorner(1, cw->cury + 1, 0,
+                             (struct WinDesc *) 0);
             }
             cw->curx = cw->cury = 0;
             ttyDisplay->toplin = TOPLINE_EMPTY;
@@ -1512,8 +1516,12 @@ process_menu_window(winid window, struct WinDesc *cw)
                  * information. Let's repair the blacked-out rows now
                  * because it looks better.
                  */
-                if (previous_page_lines != 0
-                        && page_lines < previous_page_lines) {
+                if ((previous_page_lines != 0
+                        && page_lines < previous_page_lines)
+#ifdef TTY_PERM_INVENT
+                        || (WINDOWPORT(tty) && perminvent_on_right_side())
+#endif
+                    ) {
                     /*
                      * +3 to leave a couple of blank rows
                      * under the menu to make it contrast well.
@@ -1522,7 +1530,9 @@ process_menu_window(winid window, struct WinDesc *cw)
 
                     if (row_startoffset > cw->maxrow - 1)
                         row_startoffset = cw->maxrow - 1;
-                    docorner((int) cw->offx, cw->maxrow + 1, row_startoffset);
+                    docorner((int) cw->offx,
+                             cw->maxrow + 1, row_startoffset,
+                             (struct WinDesc *) 0);
                 }
             }
             /* set extra chars.. */
@@ -1533,9 +1543,17 @@ process_menu_window(winid window, struct WinDesc *cw)
             }
             Strcat(resp, " ");                  /* next page or end */
             Strcat(resp, "0123456789\033\n\r"); /* counts, quit */
-            Strcat(resp, gm.mapped_menu_cmds);
-            Strcat(resp, default_menu_cmds);
+            {
+                int i;
+                char tmpbuff[2];
 
+                tmpbuff[1] = '\0';
+                for (i = 0; i < SIZE(gm.mapped_menu_cmds); i++)
+                    if (gm.mapped_menu_cmds[i].cmd) {
+                        tmpbuff[0] = gm.mapped_menu_cmds[i].key;
+                        Strcat(resp, tmpbuff);
+                    }
+            }
             if (cw->npages > 1)
                 Sprintf(cw->morestr, "(%d of %d)", curr_page + 1,
                         (int) cw->npages);
@@ -1559,8 +1577,6 @@ process_menu_window(winid window, struct WinDesc *cw)
                happens to match a mapped menu command (such as ':' to
                look inside a container vs ':' to search) */
             morc = MENU_EXPLICIT_CHOICE;
-        else
-            morc = map_menu_cmd(morc);
 
         switch (morc) {
         case '0':
@@ -1585,7 +1601,7 @@ process_menu_window(winid window, struct WinDesc *cw)
                 /* count = (10 * count) + (morc - '0'); */
                 count = AppendLongDigit(count, dgt);
                 if (count < 0L) /* overflow */
-                    continue; /* reset_count is True */
+                    continue;   /* reset_count is True */
             }
             /*
              * It is debatable whether we should allow 0 to
@@ -1620,123 +1636,140 @@ process_menu_window(winid window, struct WinDesc *cw)
         case '\r':
             finished = TRUE;
             break;
-        case ' ':
-        case MENU_NEXT_PAGE:
-            if (cw->npages > 0 && curr_page != cw->npages - 1) {
-                previous_page_lines = page_lines;
-                curr_page++;
-                page_start = 0;
-            } else if (morc == ' ') {
-                /* ' ' finishes menus here, but stop '>' doing the same. */
-                finished = TRUE;
-            }
-            break;
-        case MENU_PREVIOUS_PAGE:
-            if (cw->npages > 0 && curr_page != 0) {
-                --curr_page;
-                page_start = 0;
-            }
-            break;
-        case MENU_FIRST_PAGE:
-            if (cw->npages > 0 && curr_page != 0) {
-                page_start = 0;
-                curr_page = 0;
-            }
-            break;
-        case MENU_LAST_PAGE:
-            if (cw->npages > 0 && curr_page != cw->npages - 1) {
-                page_start = 0;
-                curr_page = cw->npages - 1;
-            }
-            break;
-        case MENU_SELECT_PAGE:
-            if (cw->how == PICK_ANY)
-                set_all_on_page(window, page_start, page_end);
-            break;
-        case MENU_UNSELECT_PAGE:
-            unset_all_on_page(window, page_start, page_end);
-            break;
-        case MENU_INVERT_PAGE:
-            if (cw->how == PICK_ANY)
-                invert_all_on_page(window, page_start, page_end, 0, -1L);
-            break;
-        case MENU_SELECT_ALL:
-            if (cw->how == PICK_ANY) {
-                /* entries on the current page need screen updating */
-                set_all_on_page(window, page_start, page_end);
-                /* set the rest; entries on current page will be skipped
-                   because all of those will be 'already selected' now
-                   (some won't be if they failed menuitem_invert_test()
-                   in set_all_on_page() but those will fail it again here) */
-                for (curr = cw->mlist; curr; curr = curr->next) {
-                    if (!curr->identifier.a_void /* not selectable */
-                        || curr->selected /* already selected */
-                        /* FALSE: not currently selected */
-                        || !menuitem_invert_test(1, curr->itemflags, FALSE))
-                        continue;
-                    curr->selected = TRUE;
-                }
-            } /* if PICK_ANY */
-            break;
-        case MENU_UNSELECT_ALL:
-            /* entries on the current page need screen updating */
-            unset_all_on_page(window, page_start, page_end);
-            /* unset the rest; entries on current page will be skipped
-               because none of those will still be in 'selected' state
-               (unless they failed the menuitem_invert_test() in
-               unset_all_on_page() but those will fail it again here) */
-            for (curr = cw->mlist; curr; curr = curr->next) {
-                if (!curr->identifier.a_void /* not selectable */
-                    || !curr->selected /* already de-selected */
-                    /* TRUE: currently selected */
-                    || !menuitem_invert_test(2, curr->itemflags, TRUE))
-                    continue;
-                curr->selected = FALSE;
-                curr->count = -1;
-            }
-            break;
-        case MENU_INVERT_ALL:
-            if (cw->how == PICK_ANY)
-                invert_all(window, page_start, page_end, 0, -1L);
-            break;
-        case MENU_SEARCH:
-            if (cw->how == PICK_NONE) {
-                tty_nhbell();
-                break;
-            } else {
-                char searchbuf[BUFSZ + 2], tmpbuf[BUFSZ] = DUMMY;
-                boolean on_curr_page = FALSE;
-                int lineno = 0;
-
-                tty_getlin("Search for:", tmpbuf);
-                if (!tmpbuf[0] || tmpbuf[0] == '\033')
-                    break;
-                Sprintf(searchbuf, "*%s*", tmpbuf);
-
-                for (curr = cw->mlist; curr; curr = curr->next) {
-                    if (on_curr_page)
-                        lineno++;
-                    if (curr == page_start)
-                        on_curr_page = TRUE;
-                    else if (curr == page_end)
-                        on_curr_page = FALSE;
-                    if (curr->identifier.a_void
-                        && pmatchi(searchbuf, curr->str)) {
-                        toggle_menu_curr(window, curr, lineno, on_curr_page,
-                                         counting, count);
-                        if (cw->how == PICK_ONE) {
-                            finished = TRUE;
-                            break;
-                        }
-                    }
-                }
-            }
-            break;
         case MENU_EXPLICIT_CHOICE:
             morc = really_morc;
             FALLTHROUGH;
-        /*FALLTHRU*/
-        default:
+	    /*FALLTHRU*/
+        case ' ':
+        default: {
+            int menucmd = get_menu_key_cmd(morc);
+
+            if (morc == ' ')
+                menucmd = MENUCMD_NEXT_PAGE;
+
+            switch (menucmd) {
+            case MENUCMD_NONE:
+                break;
+            case MENUCMD_NEXT_PAGE:
+                if (cw->npages > 0 && curr_page != cw->npages - 1) {
+                    previous_page_lines = page_lines;
+                    curr_page++;
+                    page_start = 0;
+                } else if (morc == ' ') {
+                    /* ' ' finishes menus here,
+                     * but stop '>' doing the same. */
+                    finished = TRUE;
+                }
+                break;
+            case MENUCMD_PREVIOUS_PAGE:
+                if (cw->npages > 0 && curr_page != 0) {
+                    --curr_page;
+                    page_start = 0;
+                }
+                break;
+            case MENUCMD_FIRST_PAGE:
+                if (cw->npages > 0 && curr_page != 0) {
+                    page_start = 0;
+                    curr_page = 0;
+                }
+                break;
+            case MENUCMD_LAST_PAGE:
+                if (cw->npages > 0 && curr_page != cw->npages - 1) {
+                    page_start = 0;
+                    curr_page = cw->npages - 1;
+                }
+                break;
+            case MENUCMD_SELECT_PAGE:
+                if (cw->how == PICK_ANY)
+                    set_all_on_page(window, page_start, page_end);
+                break;
+            case MENUCMD_UNSELECT_PAGE:
+                unset_all_on_page(window, page_start, page_end);
+                break;
+            case MENUCMD_INVERT_PAGE:
+                if (cw->how == PICK_ANY)
+                    invert_all_on_page(window, page_start, page_end, 0, -1L);
+                break;
+            case MENUCMD_SELECT_ALL:
+                if (cw->how == PICK_ANY) {
+                    /* entries on the current page need screen updating */
+                    set_all_on_page(window, page_start, page_end);
+                    /* set the rest; entries on current page will be skipped
+                     * because all of those will be 'already selected' now
+                     * (some won't be if they failed menuitem_invert_test()
+                     * in set_all_on_page() but those will fail it again
+                     * here) */
+                    for (curr = cw->mlist; curr; curr = curr->next) {
+                        if (!curr->identifier.a_void /* not selectable */
+                            || curr->selected        /* already selected */
+                            /* FALSE: not currently selected */
+                            || !menuitem_invert_test(1, curr->itemflags,
+                                                     FALSE))
+                            continue;
+                        curr->selected = TRUE;
+                    }
+                } /* if PICK_ANY */
+                break;
+            case MENUCMD_UNSELECT_ALL:
+                /* entries on the current page need screen updating */
+                unset_all_on_page(window, page_start, page_end);
+                /* unset the rest; entries on current page will be skipped
+                   because none of those will still be in 'selected' state
+                   (unless they failed the menuitem_invert_test() in
+                   unset_all_on_page() but those will fail it again here) */
+                for (curr = cw->mlist; curr; curr = curr->next) {
+                    if (!curr->identifier.a_void /* not selectable */
+                        || !curr->selected       /* already de-selected */
+                        /* TRUE: currently selected */
+                        || !menuitem_invert_test(2, curr->itemflags, TRUE))
+                        continue;
+                    curr->selected = FALSE;
+                    curr->count = -1;
+                }
+                break;
+            case MENUCMD_INVERT_ALL:
+                if (cw->how == PICK_ANY)
+                    invert_all(window, page_start, page_end, 0, -1L);
+                break;
+            case MENUCMD_SEARCH:
+                if (cw->how == PICK_NONE) {
+                    tty_nhbell();
+                    break;
+                } else {
+                    char searchbuf[BUFSZ + 2], tmpbuf[BUFSZ] = DUMMY;
+                    boolean on_curr_page = FALSE;
+                    int lineno = 0;
+
+                    tty_getlin("Search for:", tmpbuf);
+                    if (!tmpbuf[0] || tmpbuf[0] == '\033')
+                        break;
+                    Sprintf(searchbuf, "*%s*", tmpbuf);
+
+                    for (curr = cw->mlist; curr; curr = curr->next) {
+                        if (on_curr_page)
+                            lineno++;
+                        if (curr == page_start)
+                            on_curr_page = TRUE;
+                        else if (curr == page_end)
+                            on_curr_page = FALSE;
+                        if (curr->identifier.a_void
+                            && pmatchi(searchbuf, curr->str)) {
+                            toggle_menu_curr(window, curr, lineno,
+                                             on_curr_page, counting, count);
+                            if (cw->how == PICK_ONE) {
+                                finished = TRUE;
+                                break;
+                            }
+                        }
+                    }
+                }
+                break;
+            default:
+                break;
+            }
+            if (menucmd != MENUCMD_NONE)
+                break;
+
             if (cw->how == PICK_NONE || !strchr(resp, morc)) {
                 /* unacceptable input received */
                 tty_nhbell();
@@ -1761,6 +1794,7 @@ process_menu_window(winid window, struct WinDesc *cw)
                     break; /* from `for' loop */
                 }
             break;
+        }
         }
 
     } /* while */
@@ -2263,13 +2297,15 @@ tty_putstr(winid window, int attr, const char *str)
         int suppress_history = (attr & ATR_NOHISTORY),
             urgent_message = (attr & ATR_URGENT);
 
-#if defined(ASCIIGRAPH) && !defined(NO_TERMS)
+#if defined(ASCIIGRAPH)
+#if !defined(NO_TERMS) || defined(WIN32CON)
         /* if ^C occurs, player is prompted with "Really quit?" and that
            prompt is issued via tty_putstr(WIN_MESSAGE); if ^C happens
            while writing DECgraphics chars, the prompt text would be
            rendered as VT line-drawing characters unless we do this;
            also, if color was in progress it wouldn't be switched off */
         end_glyphout();
+#endif
 #endif
         /* if message is designated 'urgent' don't suppress it if user has
            typed ESC at --More-- prompt when dismissing an earlier message;
@@ -2858,9 +2894,8 @@ tty_ctrl_nhwindow(
     boolean tty_ok /*, show_gold */, inuse_only;
     int maxslot;
     /* these types are set match the wintty.h field declarations */
-    long minrow; /* long to match maxrow declaration in wintty.h */
     short offx, offy;
-    long rows, cols, maxrow, maxcol;
+    long rows, cols, minrow, maxrow, mincol, maxcol;
 #endif
 
     if (!wri)
@@ -2876,14 +2911,17 @@ tty_ctrl_nhwindow(
         /* show_gold = (ttyinvmode & InvShowGold) != 0; */
         inuse_only = ((ttyinvmode & InvInUse) != 0);
         wri->tocore = zero_tocore;
-        tty_ok = assesstty(ttyinvmode, &offx, &offy, &rows, &cols, &maxcol,
+        tty_ok = assesstty(ttyinvmode,
+                           &offx, &offy,
+                           &rows, &cols,
+                           &mincol, &maxcol,
                            &minrow, &maxrow);
         if (!tty_ok && rows == 0 && cols == 0) {
             /* something is terribly wrong, possibly too early in startup */
             wri->tocore.tocore_flags |= too_early;
         } else {
             wri->tocore.needrows = (int) (minrow + 1 + ROWNO + StatusRows());
-            wri->tocore.needcols = (int) tty_perminv_mincol;
+            wri->tocore.needcols = (int) mincol + COLNO + 1;
             wri->tocore.haverows = (int) ttyDisplay->rows;
             wri->tocore.havecols = (int) ttyDisplay->cols;
             if (!tty_ok) {
@@ -2917,9 +2955,13 @@ tty_ctrl_nhwindow(
 static int
 ttyinv_create_window(int newid, struct WinDesc *newwin)
 {
-    int r, c;
-    long minrow; /* long to match maxrow declaration */
+    int r, c, alt;
+    long minrow, /* long to match maxrow declaration */
+        mincol;
     unsigned n;
+    char buf[BUFSZ];
+
+    alternatives[0].offy = 1 + ROWNO + StatusRows();
 
     /* Is there enough real estate to do this beyond the status line?
      * Rows:
@@ -2952,16 +2994,27 @@ ttyinv_create_window(int newid, struct WinDesc *newwin)
     newwin->datlen = (short *) 0;
     newwin->cells = (struct tty_perminvent_cell **) 0;
 
-    if (!assesstty(ttyinvmode, &newwin->offx, &newwin->offy, &newwin->rows,
-                   &newwin->cols, &newwin->maxcol, &minrow,
-                   &newwin->maxrow)) {
+    if (!assesstty(ttyinvmode,
+                   &newwin->offx, &newwin->offy,
+                   &newwin->rows, &newwin->cols,
+                   &mincol, &newwin->maxcol,
+                   &minrow, &newwin->maxrow)) {
         tty_destroy_nhwindow(newid);
         WIN_INVEN = WIN_ERR;
-        pline("%s.", "tty perm_invent could not be enabled");
-        pline("tty perm_invent needs a terminal that is at least %dx%d, "
-              "yours is %dx%d.",
-              (int) (minrow + 1 + ROWNO + StatusRows()), tty_perminv_mincol,
-              ttyDisplay->rows, ttyDisplay->cols);
+        Snprintf(buf, sizeof buf, "tty perm_invent could not be enabled");
+        pline("%s.", buf);
+        Snprintf(buf, sizeof buf,"tty perm_invent needs a terminal that is at least ");
+        for (alt = 0; alt < SIZE(alternatives); ++alt) {
+            Snprintf(
+                eos(buf), sizeof buf - strlen(buf), "%s%dx%d",
+                !alt ? "" : ", or ",
+                (int) (alternatives[alt].cc.y + 1 + ROWNO + StatusRows()),
+                alternatives[alt].cc.x + COLNO + 1);
+        }
+        Snprintf(eos(buf), sizeof buf - strlen(buf),
+                 "; yours is %dx%d",
+                 ttyDisplay->rows, ttyDisplay->cols);
+        pline("%s.", buf);
         tty_wait_synch();
 #ifndef RESIZABLE
         set_option_mod_status("perm_invent", set_gameview);
@@ -3073,9 +3126,9 @@ ttyinv_add_menu(
     if (!ignore) {
         slot_tracker[slot] = TRUE;
         /* if we need to expand inuse_only from one side to two, do so now;
-           entries are shown in row 1 thru rows_per_side (with rows 0 and
+           entries are shown in row 1 through rows_per_side (with rows 0 and
            rows_per_side+1 containing boundary lines) but stored in
-           slots 0 thru rows_per_side-1, so zero-based slot==rows_per_side
+           slots 0 through rows_per_side-1, so zero-based slot==rows_per_side
            is the entry that will be shown on first row of the second side
            (and one-base ttyinv_slots_used==rows_per_side means that on the
            previous inventory_update(), full lines filled all the rows;
@@ -3306,7 +3359,8 @@ ttyinv_render(winid window, struct WinDesc *cw)
             invbuf[0] = '\0'; /* "" => fill slot with spaces */
         }
         row = (slot % rows_per_side) + 1; /* +1: top border */
-        /* side: left side panel or right side panel, not a window column */
+        /* side: left side panel or right side panel, not a window column
+            */
         side = slot / rows_per_side;
         ttyinv_populate_slot(cw, row, side, invbuf, NO_COLOR, 0);
     }
@@ -3349,7 +3403,10 @@ ttyinv_render(winid window, struct WinDesc *cw)
                         term_start_color(current_row_color);
                 }
                 if (cell->glyph) {
-                    tty_print_glyph(window, col + 1, row, cell->content.gi,
+                    if (col != cw->curx || row != cw->cury)
+                        tty_curs(window, col + 1, row);
+                    tty_print_glyph(window, col + 1,
+                                    row, cell->content.gi,
                                     &nul_glyphinfo);
                     end_glyphout();
                 } else {
@@ -3459,8 +3516,14 @@ tty_refresh_inventory(int start, int stop, int y)
                             &nul_glyphinfo);
             printing_glyphs = TRUE;
         } else {
-            if (printing_glyphs)
+            if (printing_glyphs) {
                 end_glyphout();
+                /* end_glyphout messes up the color */
+                if (cell->color != ttyDisplay->color + 1) {
+                    term_start_color(cell->color - 1);
+                    ttyDisplay->color = cell->color - 1;
+                }
+            }
             if (col != cw->curx || row != cw->cury)
                 tty_curs(window, col + 1, row);
             (void) putchar(cell->content.ttychar);
@@ -3560,47 +3623,66 @@ static boolean
 assesstty(
     enum inv_modes invmode,
     short *offx, short *offy, long *rows, long *cols,
-    long *maxcol, long *minrow, long *maxrow)
+    long *mincol, long *maxcol, long *minrow, long *maxrow)
 {
     boolean inuse_only = ((int) invmode & (int) InvInUse) != 0,
             show_gold = ((int) invmode & (int) InvShowGold) != 0
                             && !inuse_only;
-    int perminv_minrow = tty_perminv_minrow + (show_gold ? 1 : 0);
+    int alt;
+    boolean toosmall = FALSE;
 
-    if (!ttyDisplay) {
-        /* too early */
-        *offx = *offy = *rows = *cols = 0;
-        *maxcol = 0;
-        *minrow = *maxrow = 0;
-        return !(*rows < perminv_minrow || *cols < tty_perminv_mincol);
-    }
+    for (alt = 0; alt < SIZE(alternatives); ++alt) {
+        *minrow = alternatives[alt].cc.y + (show_gold ? 1 : 0);
+        *mincol = alternatives[alt].cc.x;
+        *offx = alternatives[alt].offx;
+        *offy = alternatives[alt].offy;
+        *rows = ttyDisplay->rows - *offy;
+        *cols = ttyDisplay->cols - *offx;
+        if (!ttyDisplay) {
+            /* too early */
+            *offx = *offy = *rows = *cols = 0;
+            *maxcol = 0;
+            *maxrow = 0;
+            return !((*rows + *offy) < *minrow || (*cols + *offx) < *mincol);
+        }
 
-    *offx = 0;
-    /* topline + map rows + status lines */
-    *offy = 1 + ROWNO + StatusRows(); /* 1 + 21 + (2 or 3) */
-    *rows = (ttyDisplay->rows - *offy);
-    *cols = ttyDisplay->cols;
-    *minrow = perminv_minrow;
 #define SMALL_INUSE_WINDOW
 #ifdef SMALL_INUSE_WINDOW
 #undef SMALL_INUSE_WINDOW
-    /* simplify testing by not requiring a small font to have enough room */
-    if (inuse_only)
-        *minrow = 1 + 8 + 1;
+        /* simplify testing by not requiring a small font to have enough room
+         */
+        if (inuse_only)
+            *minrow = 1 + 8 + 1;
 #else
-    /* "normal" max for items in use would be 3 weapon + 7 armor + 4
-       accessories == 14, but lit lamps/candles and attached leashes are
-       also included; if hero ends up with more than 15 in-use items,
-       some will be left out */
-    if (inuse_only)
-        *minrow = 1 + 15 + 1; /* top border + 15 lines + bottom border */
+        /* "normal" max for items in use would be 3 weapon + 7 armor + 4
+           accessories == 14, but lit lamps/candles and attached leashes are
+           also included; if hero ends up with more than 15 in-use items,
+           some will be left out */
+        if (inuse_only)
+            *minrow = 1 + 15 + 1; /* top border + 15 lines + bottom border */
 #endif
-    *maxrow = min(*rows, perminv_minrow);
-    *maxcol = *cols;
-    return !(*rows < *minrow || *cols < tty_perminv_mincol);
+
+        toosmall = (*rows  < *minrow || *cols < *mincol);
+        if (!toosmall) {
+            tty_perminv_placement = alt;
+            *maxcol = *cols;
+            if (alternatives[alt].placement == placement_below) {
+                *maxrow = min(*rows, *minrow);
+            } else {
+                *maxrow = *rows;
+            }
+            return !toosmall;
+        }
+    }
+    return FALSE;
 }
-
-
+boolean
+perminvent_on_right_side(void)
+{
+    return (iflags.perm_invent
+            && alternatives[tty_perminv_placement].placement
+                   == placement_rightside);
+}
 #endif  /* TTY_PERM_INVENT */
 
 /* update persistent inventory window */
@@ -3648,10 +3730,17 @@ tty_wait_synch(void)
     }
 }
 
+#ifdef TTY_PERM_INVENT
+#define TTYPERMINVENT_UNUSED
+#else
+#define TTYPERMINVENT_UNUSED UNUSED
+#endif
+
 void
 docorner(
     int xmin, int ymax,
-    int ystart_between_menu_pages)
+    int ystart_between_menu_pages,
+    struct WinDesc *impacted_cw TTYPERMINVENT_UNUSED)
 {
     int y;
     struct WinDesc *cw = wins[WIN_MAP];
@@ -3659,8 +3748,11 @@ docorner(
 #ifdef TTY_PERM_INVENT
     struct WinDesc *icw = 0;
 
-    if (WIN_INVEN != WIN_ERR && iflags.perm_invent)
-        icw = wins[WIN_INVEN];
+    if (program_state.in_moveloop && iflags.perm_invent) {
+        if (WIN_INVEN != WIN_ERR
+            && ((icw = wins[WIN_INVEN]) && !icw->cells))
+            icw = (struct WinDesc *) 0; /* not ready */
+    }
 #endif
 
     HUPSKIP();
@@ -3690,9 +3782,34 @@ docorner(
 #ifdef TTY_PERM_INVENT
         /* the whole thing is beyond the board but not necessarily all the
            way to the bottom of the screen */
-        if (icw && y >= (int) icw->offy && y < icw->offy + icw->maxrow)
-            tty_refresh_inventory(xmin - (int) icw->offx, icw->maxcol,
-                                  y - (int) icw->offy);
+        if (icw && impacted_cw) {
+            if (tty_perminv_placement == placement_below) {
+                if (y >= (int) icw->offy && y < icw->offy + icw->maxrow)
+                    tty_refresh_inventory(xmin, icw->maxcol,
+                                          y - (int) icw->offy);
+            } else if (tty_perminv_placement == placement_rightside) {
+                /*
+                 * xmin is in real screen columns.
+                 * XX->offx are in real screen columns.
+                 * XX->maxcol are in window-relative columns.
+                 * ymax is in window-relative columns.
+                 * ystart is in window-relative rows.
+                 * parentmenu_x is in real screen columns.
+                 * parentmenu_y is in real screen columns.
+                 */
+                int parentmenu_y = y - (int) impacted_cw->offy,
+                    colstart = 0,
+                    parentrow_to_icwrow_translation = icw->offy - impacted_cw->offy;
+
+                if (parentmenu_y >= (int) icw->offy
+                    && parentmenu_y < icw->offy + icw->maxrow) {
+                    int icw_y = y - parentrow_to_icwrow_translation;
+
+                    tty_refresh_inventory(
+                        colstart + 1, icw->maxcol + icw->offx, icw_y);
+                }
+            }
+        }
 #endif
 #ifdef CLIPPING
         if (y < (int) cw->offy || y + clipy > ROWNO)
@@ -3712,7 +3829,6 @@ docorner(
 #endif
 
     }
-
     end_glyphout();
     if (ymax >= (int) wins[WIN_STATUS]->offy
         && !ystart_between_menu_pages) {
@@ -3726,11 +3842,13 @@ void
 end_glyphout(void)
 {
     HUPSKIP();
-#if defined(ASCIIGRAPH) && !defined(NO_TERMS)
+#if defined(ASCIIGRAPH)
+#if !defined(NO_TERMS) || defined(WIN32CON)
     if (GFlag) {
         GFlag = FALSE;
         graph_off();
     }
+#endif
 #endif
     if (ttyDisplay->color != NO_COLOR) {
         term_end_color();
@@ -3885,8 +4003,8 @@ tty_print_glyph(
 
     print_vt_code3(AVTC_GLYPH_START, glyphinfo->gm.tileidx, special);
 
-#ifndef NO_TERMS
-    if (ul_hack && ch == '_') { /* non-destructive underscore */
+#if !defined(NO_TERMS)
+    if (ul_hack && ch == '_' ) { /* non-destructive underscore */
         (void) putchar((char) ' ');
         backsp();
     }
@@ -4004,6 +4122,10 @@ tty_change_color(int color UNUSED, long rgb UNUSED, int reverse UNUSED)
 void
 tty_raw_print(const char *str)
 {
+#if defined(WIN32CON)
+    boolean WTactive = wincon_WindowsTerminalActive();
+#endif
+
     HUPSKIP();
     if (ttyDisplay)
         ttyDisplay->rawprint++;
@@ -4011,16 +4133,33 @@ tty_raw_print(const char *str)
         iflags.raw_printed++;
     print_vt_code2(AVTC_SELECT_WINDOW, NHW_BASE);
 #if defined(MICRO) || defined(WIN32CON)
-    msmsg("%s\n", str);
-#else
+#if defined(WIN32CON)
+    if (!WTactive) {
+#endif
+        msmsg("%s\n", str);
+#if defined(WIN32CON)
+    } else {
+#endif
+#endif /* MICRO || WIN32CON */
+#if !defined(MICRO)
     puts(str);
     (void) fflush(stdout);
+#if defined(WIN32CON)
+    puts("\r\n");
 #endif
+#endif /* MICRO */
+#if defined(WIN32CON)
+    }
+#endif /* WIN32CON */
 }
 
 void
 tty_raw_print_bold(const char *str)
 {
+#if defined(WIN32CON)
+    boolean WTactive = wincon_WindowsTerminalActive();
+#endif
+
     HUPSKIP();
     if (ttyDisplay)
         ttyDisplay->rawprint++;
@@ -4029,17 +4168,43 @@ tty_raw_print_bold(const char *str)
     print_vt_code2(AVTC_SELECT_WINDOW, NHW_BASE);
     term_start_raw_bold();
 #if defined(MICRO) || defined(WIN32CON)
+#if defined(WIN32CON)
+    if (!WTactive) {
+#endif
     msmsg("%s", str);
-#else
+#if defined(WIN32CON)
+    } else {
+#endif
+#endif /* MICRO || WIN32CON */
+#if !defined(MICRO)
     (void) fputs(str, stdout);
+#if defined(WIN32CON)
+        puts("\r\n");
+#endif
+#endif /* MICRO */
+#if defined(WIN32CON)
+    }
 #endif
     term_end_raw_bold();
 #if defined(MICRO) || defined(WIN32CON)
+#if defined(WIN32CON)
+    if (!WTactive) {
+#endif
     msmsg("\n");
-#else
+#if defined(WIN32CON)
+    } else {
+#endif
+#endif /* MICRO || WIN32CON */
+#if !defined(MICRO)
     puts("");
     (void) fflush(stdout);
+#if defined(WIN32CON)
+    puts("\r\n");
 #endif
+#endif /* MICRO */
+#if defined(WIN32CON)
+    }
+#endif /* WIN32CON */
 }
 
 int
@@ -4816,7 +4981,9 @@ tty_putstatusfield(const char *text, int x, int y)
 
     print_vt_code2(AVTC_SELECT_WINDOW, NHW_STATUS);
 
-    if (x < ncols && y < nrows) {
+    /* 'x' is 1-based and 'data' is 0-based, so the store below is to
+       data[y][x - 1]; x < 1 would index before the start of the row. */
+    if (x >= 1 && x < ncols && y >= 0 && y < nrows) {
         if (x != cw->curx || y != cw->cury)
             tty_curs(NHW_STATUS, x, y);
         for (i = 0; i < lth; ++i) {

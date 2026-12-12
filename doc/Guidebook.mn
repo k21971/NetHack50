@@ -1,4 +1,6 @@
-.\" $NHDT-Branch: NetHack-5.0 $:$NHDT-Revision: 1.652 $ $NHDT-Date: 1782274458 2026/06/23 23:14:18 $
+.\" $NHDT-Header: NetHack 5.0 Guidebook.mn 2026/09/25_23:45:30 NetHack-5.0:1.658 $
+.\" Copyright (c) Mike Stephenson 2002.
+.\" NetHack may be freely redistributed.  See license for details.
 .\"
 .\" This is an excerpt from the 'roff' man page from the 'groff' package.
 .\"+--
@@ -56,11 +58,11 @@
 .ds h0 NetHack Guidebook
 .ds h1 \" empty
 .ds h2 %
-.ds vr NetHack 5.0.0
+.ds vr NetHack 5.0.1
 .ds f0 \*(vr
 .ds f1 \" empty
 .\"DO NOT REMOVE NH_DATESUB .ds f2 Date(%B %-d, %Y)
-.ds f2 July 4, 2026
+.ds f2 September 25, 2026
 .
 .\" A note on some special characters:
 .\" \(lq = left double quote
@@ -5701,7 +5703,7 @@ An entry that maps a sound file to a user-specified message pattern.
 Each SOUND entry is broken down into the following parts:
 .PS "sound index"
 .PL MESG
-message window mapping (the only one supported in 5.0.0);
+message window mapping (the only one supported in 5.0.0 and beyond);
 .PL msgtype
 optional; message type to use, see \(lqConfiguring Message Types\(rq
 .PL pattern
@@ -6360,7 +6362,7 @@ Allows the following placeholders:
 .PL \f(CR%%\fP
 literal \(oq\f(CR%\fP\(cq
 .PL \f(CR%v\fP
-version (eg. \(lq\f(CR5.0.0\-0\fP\(rq)
+version (eg. \(lq\f(CR5.0.1\-0\fP\(rq)
 .PL \f(CR%u\fP
 game UID
 .PL \f(CR%t\fP
