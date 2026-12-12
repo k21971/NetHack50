@@ -1,4 +1,4 @@
-# NetHack 5.0  linux.500 $NHDT-Date: 1693519390 2023/08/31 22:03:10 $  $NHDT-Branch: keni-crashweb2 $:$NHDT-Revision: 1.61 $
+# $NHDT-Header: NetHack 5.0 linux.501 2026/10/04_11:33:59 NetHack-5.0:1.124 $
 # Copyright (c) Kenneth Lorber, Kensington, Maryland, 2007.
 # NetHack may be freely redistributed.  See license for details.
 #
@@ -17,10 +17,9 @@
 WANT_SHARED_INSTALL=1
 
 WHICH_OS=Linux
-HINTSVERSION := 500
+HINTSVERSION := 501
 
 ifdef MAKEFILE_TOP
-LUA_VERSION=5.4.8
 ifeq ($(MAKELEVEL),0)
 PRECHECK+=checkmakefiles
 # all files included from this hints file get listed
@@ -36,18 +35,18 @@ HINTSINCLFILES := $(addsuffix .$(HINTSVERSION), $(HINTSINCLNAMES))
 endif
 endif
 
-# linux.500 hints file provides a single-user build for Linux (such
+# linux.501 hints file provides a single-user build for Linux (such
 # as Ubuntu focal).
 
 # note: '#-INCLUDE' is not just a comment
-#        multiw-1.500 contains sections 1 to 2
-#-INCLUDE multiw-1.500
+#        multiw-1.501 contains sections 1 to 2
+#-INCLUDE multiw-1.501
 
 # note: '#-INCLUDE' is not just a comment
-#        it pulls in the contents of dirs-perms.500
-#-INCLUDE dirs-perms.500
+#        it pulls in the contents of dirs-perms.501
+#-INCLUDE dirs-perms.501
 
-#-INCLUDE linuxdistro.500
+#-INCLUDE linuxdistro.501
 
 ifndef LIBXPM
 LIBXPM= -L/opt/X11/lib -lXpm
@@ -66,7 +65,7 @@ USE_NOSTATICFN = 1
 #USE_NONOSTATICFN = 1
 
 #-----------------------------------------------------------------------------
-#-INCLUDE cross-pre1.500
+#-INCLUDE cross-pre1.501
 
 
 #-----------------------------------------------------------------------------
@@ -74,7 +73,7 @@ USE_NOSTATICFN = 1
 # you're reading this in Makefile augmented by hints, that may not be true).
 #
 
-#-INCLUDE multiw-2.500
+#-INCLUDE multiw-2.501
 
 #QT6 prior to compiler include
 ifdef WANT_WIN_QT6
@@ -83,17 +82,13 @@ ADDITIONAL_NO_WARN_GPPCCX=-Wno-sfinae-incomplete
 ADDITIONAL_NO_WARN_CLANGCCX=-Wno-c++26-extensions
 endif   # WANT_WIN_QT6
 
-# compiler.500 contains compiler detection and adjustments common
+# compiler.501 contains compiler detection and adjustments common
 # to both linux and macOS
 
-#-INCLUDE compiler.500
+#-INCLUDE compiler.501
+
 
 ifdef WANT_SYSTEM_LUA
-ifndef LUA_VERSION
-LUA_VERSION := 5.4.8
-endif
-LUASUBDELIM := $(subst ., ,$(LUA_VERSION))
-LUASHVER := $(word 1, $(LUASUBDELIM)).$(word 2, $(LUASUBDELIM))
 
 ifeq ($(LINUX_DISTRO),alpine)
 # prereq: doas apk add lua5.4-dev
@@ -162,27 +157,23 @@ $(info Existance of package $(LUAPKGNAME) verified)
 ifeq ($(LINUX_DISTRO),fedora)
 LUACFLAGS := $(shell pkg-config --cflags lua-$(LUASHVER))
 LUALIBS := $(shell pkg-config --libs lua-$(LUASHVER))
-LUAHEADERS := /usr/include/lua$(LUASHVER)
+LUAHEADERS := $(NHSROOT)/nhlua/lua/src
 LUATESTTARGET := $(LUAHEADERS)/lua.h
 #
 else ifeq ($(LINUX_DISTRO),ubuntu)
-LUACFLAGS := -I/usr/include/lua$(LUASHVER)
+LUACFLAGS := -I$(NHSROOT)/nhlua/lua/src
 LUALIBS := -llua$(LUASHVER) -lm -ldl
-LUAHEADERS := /usr/include/lua$(LUASHVER)
+LUAHEADERS := $(NHSROOT)/nhlua/lua/src
 LUATESTTARGET := $(LUAHEADERS)/lua.h
 #
 else ifeq ($(SHELLPKG),pkg-config)
 LUACFLAGS := $(shell pkg-config --cflags lua-$(LUASHVER))
 LUALIBS := $(shell pkg-config --libs lua-$(LUASHVER))
-LUAHEADERS := /usr/include/lua$(LUASHVER)
+LUAHEADERS := $(NHSROOT)/nhlua/lua/src
 LUATESTTARGET := $(LUAHEADERS)/lua.h
 endif
 #
 LUAHPREFIX=
-#LUATOP=
-#LUAMAKEFLAGS=
-#LUA2NHTOP=
-#LUABASELIB=
 LUATOPLIB=
 LUALIBBUILT=
 LUALIB=
@@ -205,10 +196,10 @@ endif    # g++ greater than or equal to 14
 endif   # WANT_WIN_QT6
 endif  # WANT_WIN_QT
 
-# misc.500 must come after compiler.500
+# misc.501 must come after compiler.501
 # and after QTDIR is defined.
 #
-#-INCLUDE misc.500
+#-INCLUDE misc.501
 
 ifeq "$(USE_ASAN)" "1"
 CFLAGS+=-fsanitize=address
@@ -321,7 +312,7 @@ endif   #HAVE_NCURSESW
 endif   #USE_CURSESLIB
 
 #
-#-INCLUDE multisnd1-pre.500
+#-INCLUDE multisnd1-pre.501
 #
 
 ifeq "$(CCISCLANG)" "1"
@@ -336,15 +327,15 @@ endif
 # gcc-specific ends
 endif
 
-# WINCFLAGS set from multiw-2.500
-# SNDCFLAGS set from multisnd-pre.500
+# WINCFLAGS set from multiw-2.501
+# SNDCFLAGS set from multisnd-pre.501
 CFLAGS+= $(WINCFLAGS)
 CFLAGS+= $(SNDCFLAGS)
 CFLAGS+= $(NHCFLAGS)
 CFLAGS+= $(LIBCFLAGS)
 
-# WINCFLAGS set from multiw-2.500
-# SNDCFLAGS set from multisnd-pre.500
+# WINCFLAGS set from multiw-2.501
+# SNDCFLAGS set from multisnd-pre.501
 CCXXFLAGS+= $(WINCFLAGS)
 CCXXFLAGS+= $(SNDCFLAGS)
 CCXXFLAGS+= $(NHCFLAGS)
@@ -415,7 +406,7 @@ endif
 # -x: if built without dlb, some versions of mkfontdir think *.lev are fonts
 POSTINSTALL += bdftopcf win/X11/nh10.bdf > $(HACKDIR)/nh10.pcf; ( cd $(HACKDIR); mkfontdir -x .lev );
 # separate from CFLAGS so that we don't pass it to every file
-X11CFLAGS = -I/opt/X11/include
+X11CFLAGS = -I/opt/X11/include $(COMPILERX11CFLAGS)
 # avoid repeated complaints about _X_NONNULL(args...) in <X11/Xfuncproto.h>
 X11CFLAGS += -Wno-variadic-macros
 ifdef USE_XFT
@@ -478,9 +469,12 @@ WINOBJ = $(WINOBJ0)
 # prevent duplicates in VARDATND if both X11 and Qt are being supported
 VARDATND += $(sort $(VARDATND0))
 
+ifeq ($(wildcard $(NHSROOT)/.git/),)
+else
 GIT_HASH := $(shell echo `git rev-parse --verify HEAD` 2>&1)
 GIT_BRANCH := $(shell echo `git rev-parse --abbrev-ref HEAD` 2>&1)
 GIT_PREFIX := $(shell echo `git config nethack.substprefix` 2>&1)
+endif
 
 ifdef GIT_HASH
 GITHASH = -DNETHACK_GIT_SHA=\"$(GIT_HASH)\"
@@ -525,7 +519,7 @@ CFLAGS+=-DSYSCF -DSYSCF_FILE=\"$(HACKDIR)/sysconf\" -DSECURE
 # On this server the chroot is populated by install-to-chroot.sh as an explicit,
 # reviewable step; `make all` should only ever produce artifacts in the tree.
 # The auto-install was harmless here (INSTDIR resolves to the source tree, since
-# dirs-perms.500's unconditional PREFIX= shadows its own /opt/nethack default) --
+# dirs-perms.501's unconditional PREFIX= shadows its own /opt/nethack default) --
 # but `install:` runs `rm -rf $(INSTDIR) $(VARDIR)`, so anything that ever made
 # PREFIX resolve at the chroot would turn a plain build into deleting the
 # playground and every save. Not a risk worth carrying for a staging dir nothing
@@ -584,28 +578,28 @@ CHGRP=true
 # manpages directory
 MANDIR=/usr/share/man/man6
 #
-#-INCLUDE cross-pre2.500
+#-INCLUDE cross-pre2.501
 #
 
 #
-#-INCLUDE gbdates-pre.500
+#-INCLUDE gbdates-pre.501
 #
 
 #
-#-INCLUDE multisnd2-pre.500
+#-INCLUDE multisnd2-pre.501
 #
 
 #
-#-INCLUDE response.500
+#-INCLUDE response.501
 #
 
 #-POST
 
 #
-#-INCLUDE gbdates-post.500
+#-INCLUDE gbdates-post.501
 #
 #
-#-INCLUDE multisnd-post.500
+#-INCLUDE multisnd-post.501
 #
 
 ifdef MAKEFILE_TOP
@@ -618,8 +612,8 @@ endif
 endif
 
 ifdef WANT_LIBNH
-$(TARGETPFX)libnh.a: $(HOBJ) $(LIBNHSYSOBJ) ../lib/lua/liblua-$(LUA_VERSION).a
-	$(AR) rcs $@ $(HOBJ) $(LIBNHSYSOBJ) ../lib/lua/liblua-$(LUA_VERSION).a
+$(TARGETPFX)libnh.a: $(HOBJ) $(LIBNHSYSOBJ) ../lib/lua/liblua.a
+	$(AR) rcs $@ $(HOBJ) $(LIBNHSYSOBJ) ../lib/lua/liblua.a
 	@echo "$@ built."
 $(TARGETPFX)libnhmain.o : ../sys/libnh/libnhmain.c $(HACK_H)
 	$(CC) $(CFLAGS) -c -o$@ $<
@@ -628,7 +622,53 @@ $(TARGETPFX)libnhmain.o : ../sys/libnh/libnhmain.c $(HACK_H)
 #	$(CC) $(CFLAGS) -c -o$@ $<
 endif  # WANT_LIBNH
 
+ifdef MAKEFILE_TOP
+ifeq ($(MAKELEVEL),0)
+ifdef GIT_HASH
+ifdef GIT_BRANCH
+.PHONY: tarball archives FORCE
+include/nhgitsha.h: FORCE
+	@echo "/* NetHack 5.0 nhgitsha.h */" >$@
+	@echo "/* NetHack may be freely redistributed.  See license for details. */" >>$@
+	@echo "" >>$@
+	@echo "/*" >>$@
+	@echo " * This file is generated by 'Makefile.top' for use when" >>$@
+	@echo " * NETHACK_GIT_SHA is not defined on the compiler command" >>$@
+	@echo " * line for date.c." >>$@
+	@echo " *"  >>$@
+	@echo " */" >>$@
+	@echo "" >>$@
+	@echo "#ifndef NHGITSHA_H" >>$@
+	@echo "#define NHGITSHA_H" >>$@
+	@echo "" >>$@
+	@echo "#define NETHACK_GIT_SHA \"$(GIT_HASH)\"" >>$@
+	@echo "#define NETHACK_GIT_BRANCH \"$(GIT_BRANCH)\"" >>$@
+	@echo "" >>$@
+	@echo "#endif  /* NHGITSHA_H */" >>$@
+
+tarball: archives
+archives: include/nhgitsha.h nethack-501-src.tar.gz nethack-501-src.zip
+nethack-501-src.tar.gz: include/nhgitsha.h
+	git archive --format=tar.gz \
+		    --prefix=NetHack-5.0.1/include/ \
+		    --add-file=include/nhgitsha.h \
+		    --prefix=NetHack-5.0.1/ \
+		    NetHack-5.0 >$@
+
+nethack-501-src.zip: include/nhgitsha.h
+	git archive --format=zip \
+		    --prefix=NetHack-5.0.1/include/ \
+		    --add-file=include/nhgitsha.h \
+		    --prefix=NetHack-5.0.1/ \
+		    NetHack-5.0 >$@
+FORCE:
+
+endif  # GIT_BRANCH
+endif  # GIT_HASH
+endif  # MAKELEVEL
+endif  # MAKEFILE_TOP
+
 #
-#-INCLUDE cross-post.500
+#-INCLUDE cross-post.501
 #
 

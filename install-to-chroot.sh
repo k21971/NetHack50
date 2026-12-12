@@ -17,9 +17,9 @@ COMPRESSBIN="/bin/gzip"
 # fixed data to copy (leave blank to skip)
 NH_GIT="/home/build/NetHack50"
 # HACKDIR from include/config.h; aka nethack subdir inside chroot
-NHSUBDIR="nh500.0-hdf"
+NHSUBDIR="nh501.0-hdf"
 # VAR_PLAYGROUND from include/unixconf.h
-NH_VAR_PLAYGROUND="/nh500.0-hdf/var/"
+NH_VAR_PLAYGROUND="/nh501.0-hdf/var/"
 # END OF CONFIG
 ##############################################################################
 
@@ -100,10 +100,10 @@ set -e
 umask 022
 
 echo "Creating inprogress and extrainfo directories"
-mkdir -p "$HDF_CHROOT/dgldir/inprogress-nh500.0-hdf"
-chown "$USRGRP" "$HDF_CHROOT/dgldir/inprogress-nh500.0-hdf"
-mkdir -p "$HDF_CHROOT/dgldir/extrainfo-nh500"
-chown "$USRGRP" "$HDF_CHROOT/dgldir/extrainfo-nh500"
+mkdir -p "$HDF_CHROOT/dgldir/inprogress-nh501.0-hdf"
+chown "$USRGRP" "$HDF_CHROOT/dgldir/inprogress-nh501.0-hdf"
+mkdir -p "$HDF_CHROOT/dgldir/extrainfo-nh501"
+chown "$USRGRP" "$HDF_CHROOT/dgldir/extrainfo-nh501"
 
 echo "Making $HDF_CHROOT/$NHSUBDIR"
 mkdir -p "$HDF_CHROOT/$NHSUBDIR"
