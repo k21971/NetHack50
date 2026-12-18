@@ -252,7 +252,10 @@ do_statusline2(void)
 void
 bot(void)
 {
-    if (gb.bot_disabled || !program_state.something_worth_saving)
+    /* nothing to show until the game has data worth saving; that flag
+       is off again once the game is over, when the dump draws a status */
+    if (gb.bot_disabled
+        || (!program_state.something_worth_saving && !program_state.gameover))
         return;
     /* dosave() flags completion by setting u.uhp to -1; suppress_map_output()
        covers program_state.restoring and is used for status as well as map */
